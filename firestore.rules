@@ -1,0 +1,157 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // 0. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isUserVerified() {
+      return isSignedIn() && (request.auth.token.email_verified == true);
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isNutritionist() {
+      return isSignedIn() && 
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'nutritionist';
+    }
+
+    // --- Validation Helpers ---
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'createdAt']) && 
+             data.uid == request.auth.uid &&
+             data.name is string && data.email is string &&
+             data.role in ['nutritionist', 'patient'] &&
+             data.createdAt is string &&
+             (data.role == 'patient' || (data.role == 'nutritionist' && data.get('crn', '').size() >= 3));
+    }
+
+    function isValidDiet(data) {
+      return data.keys().hasAll(['name', 'patientId', 'nutritionistId', 'active', 'createdAt']) &&
+             data.keys().size() <= 7 &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             data.patientId is string && isValidId(data.patientId) &&
+             data.nutritionistId == request.auth.uid &&
+             data.active is bool &&
+             data.createdAt is string;
+    }
+
+    function isValidMeal(data) {
+      return data.keys().hasAll(['dietId', 'name', 'time', 'foods', 'patientId', 'nutritionistId']) &&
+             data.keys().size() <= 8 &&
+             data.dietId is string && isValidId(data.dietId) &&
+             data.patientId is string && isValidId(data.patientId) &&
+             data.nutritionistId == request.auth.uid &&
+             data.name is string && data.name.size() <= 100 &&
+             data.time is string && data.time.matches('^([01]?[0-9]|2[0-3]):[0-5][0-9]$') &&
+             data.foods is list && data.foods.size() <= 20;
+    }
+
+    function isValidMealLog(data) {
+      return data.keys().hasAll(['patientId', 'mealId', 'date', 'completed']) &&
+             data.keys().size() <= 6 &&
+             data.patientId == request.auth.uid &&
+             data.mealId is string && isValidId(data.mealId) &&
+             data.date is string && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+             data.completed is bool;
+    }
+
+    function isValidProgress(data) {
+      return data.keys().hasAll(['patientId', 'nutritionistId', 'date', 'weight']) &&
+             data.keys().size() <= 8 &&
+             data.patientId is string && isValidId(data.patientId) &&
+             data.date is string &&
+             data.weight is number;
+    }
+
+    // --- Rules ---
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && (isOwner(userId) || (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'nutritionist'));
+      allow list: if isSignedIn() && (
+        resource.data.get('uid', '') == request.auth.uid || 
+        resource.data.get('nutritionistId', '') == request.auth.uid ||
+        resource.data.get('role', '') == 'patient'
+      );
+      allow create: if isSignedIn() && isOwner(userId) && isValidUser(incoming());
+      allow update: if isSignedIn() && (
+        (isOwner(userId) && isValidUser(incoming())) ||
+        (isSignedIn() && 
+         exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'nutritionist' &&
+         incoming().get('nutritionistId', '') == request.auth.uid &&
+         (!existing().keys().contains('nutritionistId') || existing().get('nutritionistId', null) == null) && 
+         incoming().diff(existing()).affectedKeys().hasOnly(['nutritionistId']))
+      );
+    }
+
+    match /diets/{dietId} {
+      allow get: if isSignedIn() && (
+        resource.data.get('patientId', '') == request.auth.uid || 
+        resource.data.get('nutritionistId', '') == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        resource.data.get('patientId', '') == request.auth.uid || 
+        resource.data.get('nutritionistId', '') == request.auth.uid
+      );
+      allow create: if isNutritionist() && isValidDiet(incoming());
+      allow update: if isNutritionist() && isOwner(existing().get('nutritionistId', '')) && 
+                    isValidDiet(incoming()) && 
+                    incoming().get('patientId', '') == existing().get('patientId', '');
+      allow delete: if isNutritionist() && isOwner(existing().get('nutritionistId', ''));
+    }
+
+    match /meals/{mealId} {
+      allow read: if isSignedIn() && (
+        resource.data.get('patientId', '') == request.auth.uid || 
+        resource.data.get('nutritionistId', '') == request.auth.uid
+      );
+      allow create: if isNutritionist() && isValidMeal(incoming());
+      allow update: if isNutritionist() && isOwner(existing().get('nutritionistId', '')) && 
+                    isValidMeal(incoming()) && 
+                    incoming().get('patientId', '') == existing().get('patientId', '');
+      allow delete: if isNutritionist() && isOwner(existing().get('nutritionistId', ''));
+    }
+
+    match /mealLogs/{logId} {
+      allow read: if isSignedIn() && (isOwner(resource.data.get('patientId', '')) || isNutritionist());
+      allow create: if isSignedIn() && isOwner(incoming().get('patientId', '')) && isValidMealLog(incoming());
+      allow update: if isSignedIn() && isOwner(existing().get('patientId', '')) && 
+                    isValidMealLog(incoming()) &&
+                    incoming().get('mealId', '') == existing().get('mealId', '');
+    }
+
+    match /progress/{progressId} {
+      allow read: if isSignedIn() && (isOwner(resource.data.patientId) || 
+                                     isOwner(resource.data.get('nutritionistId', '')));
+      allow create: if isSignedIn() && (isOwner(incoming().patientId) || isNutritionist()) && isValidProgress(incoming());
+      allow update: if isSignedIn() && (isOwner(existing().patientId) || isNutritionist()) && 
+                    isValidProgress(incoming()) &&
+                    incoming().patientId == existing().patientId;
+      allow delete: if isSignedIn() && (isOwner(existing().patientId) || isNutritionist());
+    }
+  }
+}

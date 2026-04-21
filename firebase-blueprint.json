@@ -1,0 +1,106 @@
+{
+  "entities": {
+    "User": {
+      "title": "User Profile",
+      "description": "User profile information and role",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["nutritionist", "patient"] },
+        "crn": { "type": "string", "description": "Conselho Regional de Nutricionistas ID (Only for nutritionists)" },
+        "nutritionistId": { "type": "string", "description": "For patients, the UID of their nutritionist" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "role"]
+    },
+    "Diet": {
+      "title": "Diet Plan",
+      "description": "A diet plan created by a nutritionist for a patient",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "patientId": { "type": "string" },
+        "nutritionistId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["name", "patientId", "nutritionistId"]
+    },
+    "Meal": {
+      "title": "Meal",
+      "description": "A specific meal within a diet plan",
+      "type": "object",
+      "properties": {
+        "dietId": { "type": "string" },
+        "name": { "type": "string" },
+        "time": { "type": "string", "description": "Format HH:mm" },
+        "observations": { "type": "string" },
+        "foods": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "quantity": { "type": "string" },
+              "unit": { "type": "string" }
+            }
+          }
+        }
+      },
+      "required": ["dietId", "name", "time"]
+    },
+    "Progress": {
+      "title": "Patient Progress",
+      "description": "Progress tracking for a patient",
+      "type": "object",
+      "properties": {
+        "patientId": { "type": "string" },
+        "nutritionistId": { "type": "string" },
+        "date": { "type": "string", "format": "date-time" },
+        "weight": { "type": "number" },
+        "bodyFat": { "type": "number" },
+        "height": { "type": "number" },
+        "notes": { "type": "string" }
+      },
+      "required": ["patientId", "date"]
+    },
+    "MealLog": {
+      "title": "Meal Log",
+      "description": "Tracking when a patient completes a meal",
+      "type": "object",
+      "properties": {
+        "patientId": { "type": "string" },
+        "mealId": { "type": "string" },
+        "date": { "type": "string", "description": "Format YYYY-MM-DD" },
+        "completed": { "type": "boolean" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["patientId", "mealId", "date", "completed"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User profiles"
+    },
+    "/diets/{dietId}": {
+      "schema": "Diet",
+      "description": "Diet plans"
+    },
+    "/meals/{mealId}": {
+      "schema": "Meal",
+      "description": "Meals associated with diets"
+    },
+    "/progress/{progressId}": {
+      "schema": "Progress",
+      "description": "Patient progress tracking"
+    },
+    "/mealLogs/{logId}": {
+      "schema": "MealLog",
+      "description": "Daily meal completion logs"
+    }
+  }
+}
